@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p /tmp/sdks
           SDK_URL=$(curl -fsSL https://api.github.com/repos/theos/sdks/releases/latest \
-            | python3 -c "import json,sys; assets=json.load(sys.stdin)['assets']; ios=[a['browser_download_url'] for a in assets if 'iPhoneOS' in a['name'] and a['name'].endswith('.tar.xz')]; print(sorted(ios)[-1])")
+            | python3 -c "import json,re,sys; assets=json.load(sys.stdin)['assets']; ios=[((int(m.group(1)),int(m.group(2))),a['browser_download_url']) for a in assets if a['name'].endswith('.tar.xz') and (m:=re.search(r'iPhoneOS(\d+)\.(\d+)',a['name']))]; print(sorted(ios)[-1][1])")
           echo "Downloading SDK: $SDK_URL"
           curl -fsSL "$SDK_URL" -o /tmp/sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C /tmp/sdks
