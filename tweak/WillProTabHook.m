@@ -381,6 +381,24 @@ static void wppGenericSetHidden(UIView *self, SEL _cmd, BOOL hidden) {
     wppSyncFromAnyHeaderAncestor(self);
 }
 
+static UIView *wppGenericHitTest(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (self.userInteractionEnabled && !self.hidden && self.alpha > 0.05) {
+        UIView *wppBtn = [self viewWithTag:kWppHeaderTag];
+        if (wppBtn && !wppBtn.hidden && wppBtn.alpha > 0.05 && wppBtn.userInteractionEnabled) {
+            CGPoint btnPt = [wppBtn convertPoint:point fromView:self];
+            CGRect hitRect = CGRectInset(wppBtn.bounds, -6.0, -6.0);
+            if (CGRectContainsPoint(hitRect, btnPt)) {
+                return wppBtn;
+            }
+        }
+    }
+    IMP orig = wppLookupOrigImp([self class], _cmd);
+    if (orig) {
+        return ((UIView *(*)(id, SEL, CGPoint, id))orig)(self, _cmd, point, event);
+    }
+    return nil;
+}
+
 static BOOL wppShouldHookHeaderClass(Class cls) {
     if (!cls) return NO;
     NSString *name = NSStringFromClass(cls);
@@ -417,6 +435,7 @@ static void wppHookHeaderClassIfNeeded(Class cls) {
     wppSwizzleMethodTracked(cls, @selector(setTransform:), (IMP)wppGenericSetTransform);
     wppSwizzleMethodTracked(cls, @selector(setAlpha:), (IMP)wppGenericSetAlpha);
     wppSwizzleMethodTracked(cls, @selector(setHidden:), (IMP)wppGenericSetHidden);
+    wppSwizzleMethodTracked(cls, @selector(hitTest:withEvent:), (IMP)wppGenericHitTest);
 }
 
 static void wppEnsureHeaderAncestorsHooked(UIView *startView) {
@@ -442,9 +461,18 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
     CGRect rightRect = [rightButtons convertRect:rightButtons.bounds toView:hostBar];
     UIView *logoView = wppFindYouTubeLogoInView(hostBar, hostBar, rightButtons, rightRect);
 
-    // Mount wppBtn inside logoView's immediate parent (so it moves & fades 1:1 with the YouTube logo on GPU),
-    // falling back to hostBar only when searching/hiding.
-    UIView *mountParent = (logoView && logoView.superview) ? logoView.superview : hostBar;
+    // Find lowest full-width ancestor of logoView (>= 260pt wide) so wppBtn is 100% INSIDE
+    // mountParent.bounds (critical for UIKit touch hit-testing!) while still moving 1:1 with the header.
+    UIView *mountParent = hostBar;
+    if (logoView && logoView.superview) {
+        UIView *curMount = logoView.superview;
+        for (int depth = 0; depth < 4 && curMount; depth++, curMount = curMount.superview) {
+            if (curMount.bounds.size.width >= 260.0 && curMount.bounds.size.height >= 28.0) {
+                mountParent = curMount;
+                break;
+            }
+        }
+    }
     UIButton *wppBtn = (UIButton *)[mountParent viewWithTag:kWppHeaderTag];
     if (!wppBtn && mountParent != hostBar) {
         wppBtn = (UIButton *)[hostBar viewWithTag:kWppHeaderTag];
@@ -518,7 +546,8 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
         return;
     }
 
-    // Ensure wppBtn is mounted inside mountParent (exact same superview as YouTube logo!)
+    // Ensure wppBtn is mounted inside full-width mountParent with user interaction enabled
+    mountParent.userInteractionEnabled = YES;
     if (!wppBtn) {
         wppBtn = wppCreateTopHeaderButton();
         [mountParent addSubview:wppBtn];
@@ -526,6 +555,7 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
         [wppBtn removeFromSuperview];
         [mountParent addSubview:wppBtn];
     }
+    wppBtn.userInteractionEnabled = YES;
 
     // Position [WPP Icon] Movie immediately to the right of the YouTube logo, vertically aligned 1:1
     CGRect logoInMount = [mountParent convertRect:logoView.bounds fromView:logoView];
