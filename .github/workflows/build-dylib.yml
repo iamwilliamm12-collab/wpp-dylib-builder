@@ -21,9 +21,11 @@ jobs:
           sudo apt-get install -y -qq clang lld curl xz-utils file
 
       - name: Download iOS SDK (theos/sdks)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/sdks
-          SDK_URL=$(curl -fsSL https://api.github.com/repos/theos/sdks/releases/latest \
+          SDK_URL=$(gh api repos/theos/sdks/releases/latest \
             | python3 -c "import json,re,sys; assets=json.load(sys.stdin)['assets']; ios=[((int(m.group(1)),int(m.group(2))),a['browser_download_url']) for a in assets if a['name'].endswith('.tar.xz') and (m:=re.search(r'iPhoneOS(\d+)\.(\d+)',a['name']))]; print(sorted(ios)[-1][1])")
           echo "Downloading SDK: $SDK_URL"
           curl -fsSL "$SDK_URL" -o /tmp/sdk.tar.xz
