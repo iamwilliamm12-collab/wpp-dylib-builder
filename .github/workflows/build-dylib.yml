@@ -1,0 +1,55 @@
+name: Build WillProTab.dylib
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dylib:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile WillProTab.dylib (arm64 iOS 15+)
+        run: |
+          mkdir -p build
+          SDK_IOS=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 \
+            -isysroot "$SDK_IOS" \
+            -miphoneos-version-min=15.0 \
+            -dynamiclib -fobjc-arc -O2 -Wall \
+            -framework UIKit -framework CoreGraphics -framework WebKit -framework Foundation -framework AVFoundation -framework UserNotifications \
+            -install_name @rpath/WillProTab.dylib \
+            -o build/WillProTab.dylib \
+            tweak/WillProWebViewController.m \
+            tweak/WillProTabHook.m
+          codesign -f -s - build/WillProTab.dylib
+          file build/WillProTab.dylib
+          otool -L build/WillProTab.dylib
+
+      - name: Publish WillProTab.dylib to latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-dylib"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/WillProTab.dylib --clobber -R "${{ github.repository }}"
+          else
+            gh release create "$TAG" build/WillProTab.dylib \
+              -R "${{ github.repository }}" \
+              --title "WillProTab.dylib (latest)" \
+              --notes "Compiled arm64 iOS dylib from commit \`${GITHUB_SHA::7}\`"
+          fi
+          echo "Direct dylib URL: https://github.com/${{ github.repository }}/releases/download/${TAG}/WillProTab.dylib"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WillProTab-dylib
+          path: build/WillProTab.dylib
+          retention-days: 7
