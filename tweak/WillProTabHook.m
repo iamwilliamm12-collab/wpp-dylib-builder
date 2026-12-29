@@ -7,6 +7,7 @@
 static const NSInteger kWppHeaderTag = 98421;
 static const NSInteger kWppHeaderIconTag = 98422;
 static const NSInteger kWppHeaderLabelTag = 98423;
+static char kWppRegisteredFlexHeaderKey;
 
 static IMP gOrigRequestNotifAuth = NULL;
 static BOOL gHooksInstalled = NO;
@@ -79,16 +80,16 @@ static void wppSwizzleMethodTracked(Class cls, SEL sel, IMP newImp) {
     return t;
 }
 - (void)onTap:(UIButton *)sender {
-    sender.alpha = 1.0;
+    sender.transform = CGAffineTransformIdentity;
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [gen impactOccurred];
     [[WillProWebViewController sharedInstance] presentFromTopController];
 }
 - (void)onTouchDown:(UIButton *)sender {
-    sender.alpha = 0.55;
+    sender.transform = CGAffineTransformMakeScale(0.94, 0.94);
 }
 - (void)onTouchEnd:(UIButton *)sender {
-    sender.alpha = 1.0;
+    sender.transform = CGAffineTransformIdentity;
 }
 @end
 
@@ -482,64 +483,6 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
     // hide WPP Movie immediately so it ONLY appears alongside the YouTube logo.
     if (!logoView || wppViewHasTextInput(hostBar)) {
         if (wppBtn) {
-            wppBtn.alpha = 0.0;
-            wppBtn.hidden = YES;
-        }
-        gInHeaderSync = NO;
-        return;
-    }
-
-    // Compute combined visibility & alpha across logoView and rightButtons up through header ancestors
-    CGFloat effectiveAlpha = 1.0;
-    BOOL anyHidden = NO;
-    UIView *cur = logoView;
-    for (int depth = 0; depth < 7 && cur; depth++, cur = cur.superview) {
-        if (cur.hidden) { anyHidden = YES; break; }
-        effectiveAlpha *= cur.alpha;
-        if ([cur isKindOfClass:[UIWindow class]]) break;
-    }
-    if (!anyHidden) {
-        CGFloat rbAlpha = rightButtons.alpha;
-        if (rightButtons.hidden || rbAlpha < 0.05) {
-            anyHidden = YES;
-        } else if (rbAlpha < effectiveAlpha) {
-            effectiveAlpha = rbAlpha;
-        }
-    }
-
-    if (anyHidden || effectiveAlpha < 0.04) {
-        if (wppBtn) {
-            wppBtn.alpha = 0.0;
-            wppBtn.hidden = YES;
-        }
-        gInHeaderSync = NO;
-        return;
-    }
-
-    // Check actual screen position of YouTube logo relative to safeAreaTop for exact scroll collapse fade
-    CGRect logoInWin = [logoView convertRect:logoView.bounds toView:logoView.window];
-    if (CGRectIsEmpty(logoInWin) || logoInWin.origin.y > 160.0) {
-        if (wppBtn) {
-            wppBtn.alpha = 0.0;
-            wppBtn.hidden = YES;
-        }
-        gInHeaderSync = NO;
-        return;
-    }
-
-    CGFloat safeTop = logoView.window.safeAreaInsets.top;
-    CGFloat scrollFade = 1.0;
-    if (logoInWin.origin.y < safeTop) {
-        // Smooth 1:1 fade as logo slides under status bar / safe area
-        CGFloat visibleH = CGRectGetMaxY(logoInWin) - safeTop;
-        scrollFade = visibleH / MAX(12.0, logoInWin.size.height);
-        if (scrollFade < 0.0) scrollFade = 0.0;
-        if (scrollFade > 1.0) scrollFade = 1.0;
-    }
-
-    if (scrollFade < 0.04) {
-        if (wppBtn) {
-            wppBtn.alpha = 0.0;
             wppBtn.hidden = YES;
         }
         gInHeaderSync = NO;
@@ -557,6 +500,27 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
     }
     wppBtn.userInteractionEnabled = YES;
 
+    // Register wppBtn with YouTube's native MDCFlexibleHeaderView (`hideViewWhenShifted:`) so YouTube's
+    // own scroll-shifter natively fades/hides/shows wppBtn 1:1 with the YouTube logo at 120fps!
+    UIView *flexHeader = nil;
+    SEL hideWhenShiftedSel = @selector(hideViewWhenShifted:);
+    UIView *scan = mountParent;
+    for (int depth = 0; depth < 7 && scan; depth++, scan = scan.superview) {
+        if ([scan respondsToSelector:hideWhenShiftedSel]) {
+            flexHeader = scan;
+            break;
+        }
+    }
+    BOOL managedByFlexHeader = NO;
+    if (flexHeader) {
+        managedByFlexHeader = YES;
+        id prevFlex = objc_getAssociatedObject(wppBtn, &kWppRegisteredFlexHeaderKey);
+        if (prevFlex != flexHeader) {
+            ((void (*)(id, SEL, id))objc_msgSend)(flexHeader, hideWhenShiftedSel, wppBtn);
+            objc_setAssociatedObject(wppBtn, &kWppRegisteredFlexHeaderKey, flexHeader, OBJC_ASSOCIATION_ASSIGN);
+        }
+    }
+
     // Position [WPP Icon] Movie immediately to the right of the YouTube logo, vertically aligned 1:1
     CGRect logoInMount = [mountParent convertRect:logoView.bounds fromView:logoView];
     CGRect rightInMount = [mountParent convertRect:rightButtons.bounds fromView:rightButtons];
@@ -565,7 +529,6 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
     CGFloat maxRight = floor(CGRectGetMinX(rightInMount) - 6.0);
     CGFloat availW = maxRight - x;
     if (availW < 62.0) {
-        wppBtn.alpha = 0.0;
         wppBtn.hidden = YES;
         gInHeaderSync = NO;
         return;
@@ -576,16 +539,50 @@ static void wppSyncWithRightButtons(UIView *rightButtons) {
     CGFloat btnH = 34.0;
     CGFloat y = floor(CGRectGetMidY(logoInMount) - btnH * 0.5);
 
-    wppBtn.transform = CGAffineTransformIdentity;
     CGRect targetFrame = CGRectMake(x, y, ceil(btnW), btnH);
     if (!CGRectEqualToRect(wppBtn.frame, targetFrame)) {
         wppBtn.frame = targetFrame;
     }
-    if (!CGAffineTransformIsIdentity(logoView.transform)) {
-        wppBtn.transform = logoView.transform;
+
+    if (managedByFlexHeader) {
+        // Let MDCFlexibleHeaderView natively manage wppBtn.alpha during scroll!
+        // Only hide if logoView itself or rightButtons is explicitly hidden.
+        wppBtn.hidden = (logoView.hidden || rightButtons.hidden);
+    } else {
+        // Fallback if no MDCFlexibleHeaderView ancestor is present: manual alpha/scroll sync
+        CGFloat effectiveAlpha = 1.0;
+        BOOL anyHidden = NO;
+        UIView *cur = logoView;
+        for (int depth = 0; depth < 7 && cur; depth++, cur = cur.superview) {
+            if (cur.hidden) { anyHidden = YES; break; }
+            effectiveAlpha *= cur.alpha;
+            if ([cur isKindOfClass:[UIWindow class]]) break;
+        }
+        if (!anyHidden) {
+            CGFloat rbAlpha = rightButtons.alpha;
+            if (rightButtons.hidden || rbAlpha < 0.05) {
+                anyHidden = YES;
+            } else if (rbAlpha < effectiveAlpha) {
+                effectiveAlpha = rbAlpha;
+            }
+        }
+        CGRect logoInWin = [logoView convertRect:logoView.bounds toView:logoView.window];
+        CGFloat safeTop = logoView.window.safeAreaInsets.top;
+        CGFloat scrollFade = 1.0;
+        if (!CGRectIsEmpty(logoInWin) && logoInWin.origin.y < safeTop) {
+            CGFloat visibleH = CGRectGetMaxY(logoInWin) - safeTop;
+            scrollFade = visibleH / MAX(12.0, logoInWin.size.height);
+            if (scrollFade < 0.0) scrollFade = 0.0;
+            if (scrollFade > 1.0) scrollFade = 1.0;
+        }
+        if (anyHidden || CGRectIsEmpty(logoInWin) || logoInWin.origin.y > 160.0 || (effectiveAlpha * scrollFade) < 0.04) {
+            wppBtn.alpha = 0.0;
+            wppBtn.hidden = YES;
+        } else {
+            wppBtn.hidden = NO;
+            wppBtn.alpha = effectiveAlpha * scrollFade;
+        }
     }
-    wppBtn.hidden = NO;
-    wppBtn.alpha = effectiveAlpha * scrollFade;
 
     UILabel *lbl = (UILabel *)[wppBtn viewWithTag:kWppHeaderLabelTag];
     if (lbl) {
@@ -683,8 +680,11 @@ static void wppInstallHooksIfNeeded(void) {
     NSArray<NSString *> *knownHeaderClasses = @[
         @"YTRightNavigationButtons",
         @"YTNavigationBar",
+        @"MDCNavigationBar",
         @"YTHeaderView",
+        @"GOONavigationHeaderView",
         @"YTHeaderContentComboView",
+        @"YTVariableHeightHeaderView",
         @"MDCFlexibleHeaderView"
     ];
     BOOL anyFound = NO;
