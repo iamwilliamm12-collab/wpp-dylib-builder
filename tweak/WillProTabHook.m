@@ -700,12 +700,70 @@ static void wppInstallHooksIfNeeded(void) {
     }
 }
 
+static void wppSeedDefaultYTLiteSettingsIfNeeded(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *seedFlagKey = @"wpp_ytlite_default_preset_v1";
+    if ([ud boolForKey:seedFlagKey]) return;
+
+    NSDictionary<NSString *, id> *defaults = @{
+        @"activeTabs": @[
+            @"FEwhat_to_watch",
+            @"UC-9-kyTW8ZkZNDHQJ6FgpwQ",
+            @"FEshorts",
+            @"FElibrary",
+            @"FEytp_downloads"
+        ],
+        @"commentManager": @NO,
+        @"downloadEncodePreset": @(0),
+        @"downloadsTabPlaced": @YES,
+        @"fixPlayback": @YES,
+        @"fixPlaybackPrompted": @YES,
+        @"hasShownWelcome": @YES,
+        @"YTLite_hasShownWelcome": @YES,
+        @"hideGuidelines": @YES,
+        @"logoIndex": @(1),
+        @"parallelConversions": @(5.0),
+        @"parallelDownloads": @(6.0),
+        @"playerNoDownload": @YES,
+        @"playerNoHype": @YES,
+        @"playerNoReport": @YES,
+        @"playerNoSave": @YES,
+        @"postManager": @NO,
+        @"removeDontRecommendMenu": @YES,
+        @"removeFeedbackMenu": @YES,
+        @"removeNotInterestedMenu": @YES,
+        @"removePlayLast": @YES,
+        @"removePlayOnDifferent": @YES,
+        @"removeRemixMenu": @NO,
+        @"removeReportMenu": @YES,
+        @"replaceDownloadMenu": @NO,
+        @"saveProfilePhoto": @NO,
+        @"startupAnimation": @(0),
+        @"ytlButtonIndex": @(2),
+        @"ytlLoopButton": @YES,
+        @"ytlSleepTimerIndex": @(1)
+    };
+
+    for (NSString *k in defaults) {
+        [ud setObject:defaults[k] forKey:k];
+    }
+    [ud setBool:YES forKey:seedFlagKey];
+    [ud synchronize];
+
+    // Also seed the com.dvntm.ytlite suite in case any component reads from suite defaults
+    NSUserDefaults *suite = [[NSUserDefaults alloc] initWithSuiteName:@"com.dvntm.ytlite"];
+    if (suite) {
+        for (NSString *k in defaults) {
+            [suite setObject:defaults[k] forKey:k];
+        }
+        [suite synchronize];
+    }
+}
+
 __attribute__((constructor))
 static void wppTweakInit(void) {
-    // Pre-mark YTLite welcome screen as already shown via its own preference key (zero UI side effects)
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setBool:YES forKey:@"hasShownWelcome"];
-    [ud setBool:YES forKey:@"YTLite_hasShownWelcome"];
+    // Seed default YTLite (YouTube Plus) settings from com.dvntm.ytlite.plist on first launch
+    wppSeedDefaultYTLiteSettingsIfNeeded();
 
     // Suppress only iOS system notification permission prompt (never swizzle UIViewController / YTAlertView!)
     wppSafeSwizzle([UNUserNotificationCenter class],
